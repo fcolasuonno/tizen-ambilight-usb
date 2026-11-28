@@ -45,6 +45,18 @@ def main():
     with open(os.path.join(args.folder, "manifest.json"), "r", encoding="utf-8") as f:
         manifest = json.load(f)
 
+    out = args.out or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(args.folder))),
+        "dist", "%s-%s.vplugin" % (manifest["id"], manifest.get("version") or "0.0.0"))
+
+    if args.print_sha256:
+        if not os.path.isfile(out):
+            sys.exit("bundle not found: %s" % out)
+        with open(out, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        print("sha256 %s  %s" % (sha, out))
+        return
+
     files = collect(args.folder)
     main_file = manifest.get("main") or "index.js"
     if main_file not in files:
@@ -61,15 +73,12 @@ def main():
     bundle = {"format": "vetro-plugin", "version": 1, "manifest": manifest, "files": files}
     text = json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))
 
-    out = args.out or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(args.folder))),
-        "dist", "%s-%s.vplugin" % (manifest["id"], manifest.get("version") or "0.0.0"))
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
 
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    print("%s  %s" % (out, out and ""))
+    print(out)
     print("sha256 %s" % sha)
     print("%d files, %d bytes, entry %s" % (len(files), len(text.encode("utf-8")), main_file))
 

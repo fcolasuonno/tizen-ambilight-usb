@@ -124,10 +124,10 @@ static void commitFrame(uint8_t type, uint16_t len)
     mutex_enter_blocking(&sMx);
     if (leds) memcpy(sShared, sPending, leds * 3);
     if (leds < LED_COUNT) memset(sShared + leds * 3, 0, (LED_COUNT - leds) * 3);
+    sNewFrame = true;
     mutex_exit(&sMx);
 
     sFrameNo++;
-    sNewFrame = true;
 }
 
 static inline void feed(uint8_t b)
@@ -230,11 +230,17 @@ void loop1()
     static uint32_t lastFrameMs;
     static bool blanked = true;
 
+    bool hasNew = false;
     if (sNewFrame) {
-        sNewFrame = false;
         mutex_enter_blocking(&sMx);
-        memcpy(sLocal, sShared, sizeof sLocal);
+        if (sNewFrame) {
+            sNewFrame = false;
+            memcpy(sLocal, sShared, sizeof sLocal);
+            hasNew = true;
+        }
         mutex_exit(&sMx);
+    }
+    if (hasNew) {
         fillStrip(sLocal, LED_COUNT);
         lastFrameMs = millis();
         blanked = false;

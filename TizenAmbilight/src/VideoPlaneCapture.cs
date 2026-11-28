@@ -367,16 +367,17 @@ namespace TizenAmbilight
         /// bright areas (specular highlights, a lamp in frame) bias it badly, and the established fix is
         /// percentile filtering (Unreal Low/High Percent, Unity HDRP discarding outliers by percentile).
         /// The median is the most robust single percentile and is what a scene-brightness estimate wants.</summary>
-        public static int MedianLuma(byte[] y, int w, int h)
+        public static int MedianLuma(byte[] y, int w, int h, int yStride = 0)
         {
             if (y == null || w <= 0 || h <= 0) return 0;
+            if (yStride <= 0) yStride = w;
             if (_hist == null) _hist = new int[64];
             for (int i = 0; i < 64; i++) _hist[i] = 0;
 
             int n = 0;
             for (int row = 0; row < h; row += 12)
             {
-                int b = row * w;
+                int b = row * yStride;
                 for (int x = 0; x < w; x += 12)
                 {
                     int idx = b + x;
@@ -614,12 +615,12 @@ namespace TizenAmbilight
         /// on dark rows, so the column test demands uniformity AND darkness. A genuinely black bar is
         /// flat at the black level (measured: a whole bar column reads a constant code 16), whereas
         /// even a dark night scene carries some structure that exceeds the threshold.</summary>
-        static bool ColIsBar(byte[] y, int col, int w, int h, int step, int thr)
+        static bool ColIsBar(byte[] y, int col, int yStride, int h, int step, int thr)
         {
             int dark = 0, cnt = 0;
             for (int row = 0; row < h; row += step)   // NB: not `y` - that is the plane parameter
             {
-                int idx = row * w + col;
+                int idx = row * yStride + col;
                 if (idx < 0 || idx >= y.Length) return false;
                 if (y[idx] < thr) dark++;
                 cnt++;
@@ -630,18 +631,19 @@ namespace TizenAmbilight
         /// <summary>Find the active picture area HORIZONTALLY (strip pillarbox bars). Mirrors
         /// DetectActiveArea with the same guards: bars capped at a quarter of the width each, slivers
         /// below MinBarPx ignored, and never collapse the picture below a third of the frame.</summary>
-        public static void DetectActiveAreaX(byte[] y, int w, int h, int thr, out int xLeft, out int xRight)
+        public static void DetectActiveAreaX(byte[] y, int w, int h, int thr, out int xLeft, out int xRight, int yStride = 0)
         {
+            if (yStride <= 0) yStride = w;
             int step = 8;
             int maxBar = w / 4;
             xLeft = 0; xRight = w;
 
             int l = 0;
-            while (l < maxBar && ColIsBar(y, l, w, h, step, thr)) l++;
+            while (l < maxBar && ColIsBar(y, l, yStride, h, step, thr)) l++;
             xLeft = (l >= maxBar) ? 0 : l;
 
             int r = w - 1, run = 0;
-            while (run < maxBar && r > 0 && ColIsBar(y, r, w, h, step, thr)) { r--; run++; }
+            while (run < maxBar && r > 0 && ColIsBar(y, r, yStride, h, step, thr)) { r--; run++; }
             xRight = (run >= maxBar) ? w : (r + 1);
 
             if (xRight - xLeft < w / 3) { xLeft = 0; xRight = w; }   // never collapse the picture
@@ -649,19 +651,20 @@ namespace TizenAmbilight
             if (w - xRight < MinBarPx) xRight = w;
         }
 
-        public static void DetectActiveArea(byte[] y, int w, int h, int thr, out int yTop, out int yBottom)
+        public static void DetectActiveArea(byte[] y, int w, int h, int thr, out int yTop, out int yBottom, int yStride = 0)
         {
+            if (yStride <= 0) yStride = w;
             int step = 8;
             int maxBar = h / 4;
             yTop = 0; yBottom = h;
 
             int t = 0;
-            while (t < maxBar && RowIsBar(y, t, w, step, thr)) t++;
+            while (t < maxBar && RowIsBar(y, t, w, yStride, step, thr)) t++;
             yTop = (t >= maxBar) ? 0 : t;
 
             int b = h - 1;
             int run = 0;
-            while (run < maxBar && b > 0 && RowIsBar(y, b, w, step, thr)) { b--; run++; }
+            while (run < maxBar && b > 0 && RowIsBar(y, b, w, yStride, step, thr)) { b--; run++; }
             yBottom = (run >= maxBar) ? h : (b + 1);
 
             if (yBottom - yTop < h / 3) { yTop = 0; yBottom = h; }   // sanity: never collapse the picture
@@ -673,9 +676,9 @@ namespace TizenAmbilight
             if (h - yBottom < MinBarPx) yBottom = h;
         }
 
-        static bool RowIsBar(byte[] y, int row, int w, int step, int thr)
+        static bool RowIsBar(byte[] y, int row, int w, int yStride, int step, int thr)
         {
-            int baseIdx = row * w;
+            int baseIdx = row * yStride;
             if (baseIdx < 0 || baseIdx + w > y.Length) return false;
             // EVERY sampled pixel must be below the threshold - not "90% of them".
             //

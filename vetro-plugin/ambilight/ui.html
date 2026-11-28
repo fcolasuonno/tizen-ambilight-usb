@@ -84,8 +84,8 @@ the board's compiled LED count is the hard upper limit.</p>
 
   // Mirrors SPECS in index.js. The board's LED count replaces the fixed maximum at load time.
   var FIELDS = [
-    { g:'geometry', k:'ledCount',   t:'LEDs on the strip',      min:1,    max:300, step:1,    hint:'must match the firmware (compiled in)' },
-    { g:'geometry', k:'zoneCount',  t:'Zones around the ring',  min:1,    max:300, step:1,    hint:'one zone per LED by default' },
+    { g:'geometry', k:'ledCount',   t:'LEDs on the strip',      min:4,    max:300, step:1,    hint:'must match the firmware (compiled in)' },
+    { g:'geometry', k:'zoneCount',  t:'Zones around the ring',  min:4,    max:300, step:1,    hint:'one zone per LED by default' },
     { g:'geometry', k:'zoneTop',    t:'Top section LEDs',       min:0,    max:300, step:1,    hint:'0 = proportional; your cut: 97' },
     { g:'geometry', k:'zoneRight',  t:'Right section LEDs',     min:0,    max:300, step:1,    hint:'0 = proportional; your cut: 53' },
     { g:'geometry', k:'zoneBottom', t:'Bottom section LEDs',    min:0,    max:300, step:1,    hint:'0 = proportional; your cut: 97' },
@@ -95,11 +95,11 @@ the board's compiled LED count is the hard upper limit.</p>
     { g:'geometry', k:'bandFrac',   t:'Edge band fraction',     min:0.01, max:0.5, step:0.01, hint:'height of each perimeter zone band' },
     { g:'geometry', k:'bars',       t:'Crop letterbox',         min:0,    max:1,   step:1,    hint:'detect black bars at top/bottom' },
     { g:'geometry', k:'barRows',    t:'Row-based bar detection',min:0,    max:1,   step:1,    hint:'off by default: false positives' },
-    { g:'geometry', k:'barThresh',  t:'Bar threshold',          min:0,    max:255, step:1,    hint:'luma below this counts as a bar' },
-    { g:'look', k:'alpha',      t:'Smoothing (alpha)',      min:0,   max:1,   step:0.01, hint:'lower = smoother, slower' },
-    { g:'look', k:'gamma',      t:'Gamma',                  min:0.5, max:4,   step:0.05, hint:'1 = no lift, matches the captured frame' },
-    { g:'look', k:'adaptiveGamma', t:'Adaptive gamma',      min:0,   max:1,   step:1,    hint:'off: gamma stays at the value above' },
-    { g:'look', k:'saturation', t:'Saturation',              min:0.5, max:1,   step:0.05, hint:'keep at 1; above 1 clips low channels and shifts hue' },
+    { g:'geometry', k:'barThresh',  t:'Bar threshold',          min:17,   max:80,  step:1,    hint:'luma below this counts as a bar (17..80)' },
+    { g:'look', k:'alpha',      t:'Smoothing (alpha)',      min:0.02, max:1,   step:0.01, hint:'lower = smoother, slower' },
+    { g:'look', k:'gamma',      t:'Gamma',                  min:1,    max:4,   step:0.05, hint:'1 = no lift, matches the captured frame' },
+    { g:'look', k:'adaptiveGamma', t:'Adaptive gamma',      min:0,    max:1,   step:1,    hint:'off: gamma stays at the value above' },
+    { g:'look', k:'saturation', t:'Saturation',              min:0,    max:1,   step:0.05, hint:'keep at 1; above 1 clips low channels and shifts hue' },
     { g:'look', k:'black',      t:'Black level',             min:0,   max:200, step:1,    hint:'lifts every channel; lower = deeper colours' },
     { g:'look', k:'spatial',    t:'Neighbour blur',          min:0,   max:1,   step:0.05, hint:'blends adjacent zones; lower = tighter colours' },
     { g:'look', k:'peak',       t:'HDR peak (nits)',         min:100, max:4000,step:10,   hint:'assumed HDR highlight level; higher = less pastel' },
@@ -255,12 +255,13 @@ the board's compiled LED count is the hard upper limit.</p>
   };
   $('save').onclick = function () { save(false); };
   $('saverestart').onclick = function () { save(true); };
-  $('preset').onclick = function () { setValues(DEFAULTS); msg('preset loaded — press Save to apply.', false); };
+  $('preset').onclick = function () { setValues(DEFAULTS); ringDraw(); msg('preset loaded — press Save to apply.', false); };
   $('resetgeo').onclick = function () {
-    ['mapOffset','mapReverse','bandFrac','bars','barRows','barThresh'].forEach(function (k) {
+    ['zoneTop','zoneRight','zoneBottom','zoneLeft','mapOffset','mapReverse','bandFrac','bars','barRows','barThresh'].forEach(function (k) {
       $('f_' + k).value = DEFAULTS[k];
     });
     $('f_zoneCount').value = $('f_ledCount').value;
+    ringDraw();
     msg('geometry reset — press Save to apply.', false);
   };
   $('vivid').onclick = function () {
@@ -396,9 +397,13 @@ the board's compiled LED count is the hard upper limit.</p>
   }
 
   function wireRing() {
-    ['f_ledCount','f_zoneCount','f_mapOffset','f_mapReverse'].forEach(function (k) {
+    ['f_ledCount','f_zoneCount','f_zoneTop','f_zoneRight','f_zoneBottom','f_zoneLeft','f_mapOffset','f_mapReverse'].forEach(function (k) {
       $(k).addEventListener('input', ringDraw);
     });
+    var dragging = false;
+    $('ring').addEventListener('pointerdown', function (e) { dragging = true; ringSet(e); });
+    $('ring').addEventListener('pointermove', function (e) { if (dragging) ringSet(e); });
+    window.addEventListener('pointerup', function () { dragging = false; });
     $('ring').addEventListener('click', ringSet);
     $('rev').onclick = function () {
       $('f_mapReverse').value = Number($('f_mapReverse').value) === 1 ? 0 : 1;

@@ -80,7 +80,7 @@ namespace TizenAmbilight
         public const string AppId = "dev.ritwickverma.TizenAmbilight";
         // Bump this whenever behaviour changes. It sat at "v3" through the HDR decode, the BT.2020->709
         // gamut map and the adaptive tone curve, which made build identification useless in telemetry.
-        public const string Version = "v12-usb";  // v12-usb: gamma 1 + adaptive off by default; saturation clamped <=1
+        public const string Version = "v13-usb";  // v13-usb: hoist dims, fix status avg & serial shutdown race, stride-aware bar/luma
 
         // ---- failure handling ----
         const int FailSleepMs = 200;                     // pause after a frame-less iteration
@@ -266,7 +266,16 @@ namespace TizenAmbilight
                 L("cannot run the main loop without the capture library; idling and retrying every 60 s");
                 while (true)
                 {
-                    Thread.Sleep(60000);
+                    for (int s = 0; s < 60; s++)
+                    {
+                        if (StopRequested())
+                        {
+                            L("stop requested while waiting for capture library: exiting");
+                            FlushLog();
+                            Environment.Exit(0);
+                        }
+                        Thread.Sleep(1000);
+                    }
                     string again = usePlane ? VideoPlaneCapture.Init() : CaptureApi.Init();
                     if (again == null) { L("capture library became available"); MainLoop(cfg, selfTest, captureDir, discovery, stats); return; }
                 }
@@ -317,6 +326,7 @@ namespace TizenAmbilight
             long lastSummaryFrames = 0;
             bool gammaInit = false;
             int lastW = -1, lastH = -1;
+            string dims = null;
             ZoneColors shaped = null;   // per-frame output copy; keeps the EMA state uncontaminated
             double staleDim = 1.0;      // ramped dim factor for frozen content
 
@@ -432,7 +442,6 @@ namespace TizenAmbilight
                     PngImage img = null;
                     ZoneColors raw = null;
                     double capMs = 0, decMs = 0, zMs = 0;
-                    string dims = null;
                     double ppiDtSec = 0;     // >0 only on a ppi frame: seconds since the previous one
                     bool forcePpi = cfg.CaptureBackend == PpiCapture.BackendName;
                     if (!forcePpi && !_ppiAuto) PpiCapture.Park();   // sampler idle (no native ppi calls) unless in use
@@ -578,7 +587,7 @@ namespace TizenAmbilight
                         // ---- adaptive tone curve ----------------------------------------------
                         // One strided histogram pass (~3.6k of 518k pixels, no sort) then an EMA toward
                         // the gamma that suits this scene's brightness.
-                        _lastMedianCode = VideoPlaneCapture.MedianLuma(vr.Y, vr.W, vr.H);
+                        _lastMedianCode = VideoPlaneCapture.MedianLuma(vr.Y, vr.W, vr.H, vr.YStride);
                         double wantGamma = SceneGammaTarget(_lastMedianCode, cfg);
                         DateTime nowM = DateTime.UtcNow;
                         if (!gammaInit)
@@ -653,7 +662,7 @@ namespace TizenAmbilight
                                 // ---- VERTICAL (letterbox) ----
                                 int dTop, dBottom;
                                 VideoPlaneCapture.DetectActiveArea(vr.Y, vr.W, vr.H, cfg.BarThresh,
-                                                                   out dTop, out dBottom);
+                                                                   out dTop, out dBottom, vr.YStride);
                                 if (Math.Abs(dTop - candTop) <= 2 && Math.Abs(dBottom - candBottom) <= 2)
                                 {
                                     candCount++;
@@ -694,7 +703,7 @@ namespace TizenAmbilight
                             // 4:3-in-16:9 frame: 94 black columns each side.
                             int dL, dR;
                             VideoPlaneCapture.DetectActiveAreaX(vr.Y, vr.W, vr.H, cfg.BarThresh,
-                                                                out dL, out dR);
+                                                                out dL, out dR, vr.YStride);
                             if (Math.Abs(dL - candL) <= 2 && Math.Abs(dR - candR) <= 2)
                             {
                                 candCountX++;
@@ -980,7 +989,7 @@ namespace TizenAmbilight
                         long df = st.Frames - lastSummaryFrames;
                         if (df > 0)
                         {
-                            double n = st.Frames;
+                            double n = st.WindowFrames > 0 ? st.WindowFrames : df;
                             L("status: " + df + " frames in " + secs.ToString("0.0") + "s = " +
                               (df / secs).ToString("0.0") + " fps; avg capture=" +
                               (st.SumCapture / n).ToString("0.0") + "ms zones=" +

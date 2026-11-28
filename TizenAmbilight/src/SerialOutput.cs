@@ -70,6 +70,8 @@ namespace TizenAmbilight
         static extern int TcSetAttr(int fd, int optionalActions, [In] byte[] termios);
 
         static readonly object _qLock = new object();
+        static readonly object _ioLock = new object();
+        static readonly object _dumpLock = new object();
         static readonly AutoResetEvent _wake = new AutoResetEvent(false);
         static byte[] _pending;
         static int _fd = -1;
@@ -81,7 +83,8 @@ namespace TizenAmbilight
         static int _baud = 115200;
         static Thread _thread;
         static volatile bool _started;
-        static ushort _seq;
+        static volatile bool _stopping;
+        static int _seq;
         static string _lastError;
         /// <summary>How long writes have been failing with EAGAIN. Used to reopen a port that went
         /// stale when the board re-enumerated on another ttyACM - see WriterLoop.</summary>
@@ -153,16 +156,21 @@ namespace TizenAmbilight
             if (!Configured) return null;
             if (ledCount < 1) ledCount = 1;
             if (ledCount > MaxLeds) ledCount = MaxLeds;
+            _stopping = true;
+            _wake.Set();
             byte[] frame = BuildFrame(TypeBlank, null, 0, ledCount * 3);
             Dump(frame);
-            if (_fd < 0 && !TryOpen()) return _lastError;
-            if (!WriteAll(frame, 0, frame.Length, true, 500, out string err))
+            lock (_ioLock)
             {
-                _lastError = err;
-                return err;
+                if (_fd < 0 && !TryOpen(false)) return _lastError;
+                if (!WriteAll(frame, 0, frame.Length, true, 500, out string err))
+                {
+                    _lastError = err;
+                    return err;
+                }
+                _lastError = null;
+                return null;
             }
-            _lastError = null;
-            return null;
         }
 
         /// <summary>True when the writer has a usable open port (diagnostics only).</summary>
@@ -194,7 +202,7 @@ namespace TizenAmbilight
             f[1] = Magic1;
             f[2] = Version;
             f[3] = type;
-            ushort seq = unchecked(++_seq);
+            ushort seq = unchecked((ushort)Interlocked.Increment(ref _seq));
             f[4] = (byte)(seq & 0xFF);
             f[5] = (byte)(seq >> 8);
             f[6] = (byte)(dataLen & 0xFF);
@@ -224,51 +232,60 @@ namespace TizenAmbilight
 
         static void WriterLoop()
         {
-            while (true)
+            while (!_stopping)
             {
                 byte[] frame = Take();
+                if (_stopping) break;
                 if (frame == null) continue;
 
-                if (_fd < 0 && !TryOpen()) continue;
-
-                if (WriteAll(frame, 0, frame.Length, false, 0, out string err))
+                int sleepMs = 0;
+                lock (_ioLock)
                 {
-                    if (_lastError != null) Ambilight.L("serial recovered: " + _path);
-                    _lastError = null;
-                    _eagain.Reset();
-                }
-                else
-                {
-                    // EAGAIN used to be ignored forever. That is wrong when the board is unplugged and
-                    // re-enumerates on a DIFFERENT ttyACM: the TV's own gadget (04e8:2001) takes the old
-                    // number, we keep writing into it, every frame fails, and the strip goes dark until
-                    // somebody restarts the app (observed twice on this TV). A short EAGAIN burst is a
-                    // normal full buffer; a sustained one means the port is wrong or the board is gone,
-                    // so close it and let TryOpen() re-resolve the device by USB vendor id.
-                    if (err != "EAGAIN")
+                    if (_stopping) break;
+                    if (_fd < 0 && !TryOpen(false))
                     {
-                        _lastError = err;
-                        Ambilight.L("serial write failed (" + _path + "): " + err + " - reopening");
-                        ClosePort();
+                        sleepMs = 1000;
+                    }
+                    else if (WriteAll(frame, 0, frame.Length, false, 0, out string err))
+                    {
+                        if (_lastError != null) Ambilight.L("serial recovered: " + _path);
+                        _lastError = null;
                         _eagain.Reset();
-                        Thread.Sleep(400);
                     }
                     else
                     {
-                        if (_lastError == null)
-                            Ambilight.L("serial: board is not draining (EAGAIN) - dropping frames");
-                        _lastError = "EAGAIN (not draining)";
-                        if (!_eagain.IsRunning) _eagain.Start();
-                        else if (_eagain.ElapsedMilliseconds >= 1500)
+                        // EAGAIN used to be ignored forever. That is wrong when the board is unplugged and
+                        // re-enumerates on a DIFFERENT ttyACM: the TV's own gadget (04e8:2001) takes the old
+                        // number, we keep writing into it, every frame fails, and the strip goes dark until
+                        // somebody restarts the app (observed twice on this TV). A short EAGAIN burst is a
+                        // normal full buffer; a sustained one means the port is wrong or the board is gone,
+                        // so close it and let TryOpen() re-resolve the device by USB vendor id.
+                        if (err != "EAGAIN")
                         {
-                            Ambilight.L("serial: no drain for " + _eagain.ElapsedMilliseconds +
-                                        "ms - reopening and searching for the board again");
+                            _lastError = err;
+                            Ambilight.L("serial write failed (" + _path + "): " + err + " - reopening");
                             ClosePort();
                             _eagain.Reset();
-                            Thread.Sleep(250);
+                            sleepMs = 400;
+                        }
+                        else
+                        {
+                            if (_lastError == null)
+                                Ambilight.L("serial: board is not draining (EAGAIN) - dropping frames");
+                            _lastError = "EAGAIN (not draining)";
+                            if (!_eagain.IsRunning) _eagain.Start();
+                            else if (_eagain.ElapsedMilliseconds >= 1500)
+                            {
+                                Ambilight.L("serial: no drain for " + _eagain.ElapsedMilliseconds +
+                                            "ms - reopening and searching for the board again");
+                                ClosePort();
+                                _eagain.Reset();
+                                sleepMs = 250;
+                            }
                         }
                     }
                 }
+                if (sleepMs > 0 && !_stopping) Thread.Sleep(sleepMs);
             }
         }
 
@@ -284,7 +301,7 @@ namespace TizenAmbilight
             int done = 0;
             while (done < len)
             {
-                byte[] chunk = done == 0 ? buf : Slice(buf, off + done, len - done);
+                byte[] chunk = (done == 0 && off == 0) ? buf : Slice(buf, off + done, len - done);
                 IntPtr n = SysWrite(_fd, chunk, (UIntPtr)(uint)(len - done));
                 long wrote = n.ToInt64();
                 if (wrote > 0)
@@ -327,7 +344,7 @@ namespace TizenAmbilight
             }
         }
 
-        static bool TryOpen()
+        static bool TryOpen(bool sleepOnFail = true)
         {
             string path = _device;
             try
@@ -346,7 +363,7 @@ namespace TizenAmbilight
                     string msg = ErrName(e) + " (errno " + e + ")";
                     if (msg != _lastError) Ambilight.L("serial open failed (" + path + "): " + msg);
                     _lastError = msg;
-                    Thread.Sleep(1000);
+                    if (sleepOnFail) Thread.Sleep(1000);
                     return false;
                 }
                 _fd = fd;
@@ -364,7 +381,7 @@ namespace TizenAmbilight
                 if (err != _lastError) Ambilight.L("serial open failed (" + path + "): " + err);
                 _lastError = err;
                 ClosePort();
-                Thread.Sleep(1000);
+                if (sleepOnFail) Thread.Sleep(1000);
                 return false;
             }
         }
@@ -394,12 +411,10 @@ namespace TizenAmbilight
             // the correct tty even when the TV re-enumerates the two CDC ports in the opposite order.
             // Do not second-guess it: sysfs lookups below only understand ttyACM names.
             if (_device.StartsWith("/dev/serial/", StringComparison.Ordinal)) return _device;
-            // Not there yet (modprobe just ran): wait for the configured node instead of guessing.
-            if (!System.IO.File.Exists(_device)) return _device;
-            string vid = UsbVid(_device);
-            if (IsBoardVid(vid)) return _device;
-            // The TV's own gadget has no USB device dir behind it (vid == null), so "null" is not a
-            // reason to trust it: prefer a real board node whenever one exists.
+            if (System.IO.File.Exists(_device) && IsBoardVid(UsbVid(_device))) return _device;
+            // Configured node is either missing (e.g. board got ttyACM0 while config says ttyACM1) or
+            // belongs to the TV's own gadget (vid == null or 04e8). Prefer a real board node whenever
+            // one is present; if none is present yet (modprobe just ran), fall back to _device and retry.
             for (int i = 0; i < 8; i++)
             {
                 string cand = "/dev/ttyACM" + i;
@@ -470,28 +485,32 @@ namespace TizenAmbilight
         static void Dump(byte[] frame)
         {
             if (string.IsNullOrEmpty(DumpPath)) return;
-            if (_dumpBytes >= DumpLimit) return;
-            try
+            lock (_dumpLock)
             {
-                if (_dump == null)
-                    _dump = new System.IO.FileStream(DumpPath, System.IO.FileMode.Create,
-                                                     System.IO.FileAccess.Write,
-                                                     System.IO.FileShare.ReadWrite);
-                _dump.Write(frame, 0, frame.Length);
-                _dump.Flush();
-                _dumpBytes += frame.Length;
-                if (_dumpBytes >= DumpLimit)
+                if (string.IsNullOrEmpty(DumpPath)) return;
+                if (_dumpBytes >= DumpLimit) return;
+                try
                 {
-                    Ambilight.L("serial dump complete: " + DumpPath + " (" + _dumpBytes + " bytes)");
-                    try { _dump.Dispose(); } catch { }
-                    _dump = null;
+                    if (_dump == null)
+                        _dump = new System.IO.FileStream(DumpPath, System.IO.FileMode.Create,
+                                                         System.IO.FileAccess.Write,
+                                                         System.IO.FileShare.ReadWrite);
+                    _dump.Write(frame, 0, frame.Length);
+                    _dump.Flush();
+                    _dumpBytes += frame.Length;
+                    if (_dumpBytes >= DumpLimit)
+                    {
+                        Ambilight.L("serial dump complete: " + DumpPath + " (" + _dumpBytes + " bytes)");
+                        try { _dump.Dispose(); } catch { }
+                        _dump = null;
+                    }
                 }
-            }
-            catch (Exception e)
-            {
-                if (_lastError == null)
-                    Ambilight.L("serial dump failed: " + e.GetType().Name + ": " + e.Message);
-                DumpPath = "";
+                catch (Exception e)
+                {
+                    if (_lastError == null)
+                        Ambilight.L("serial dump failed: " + e.GetType().Name + ": " + e.Message);
+                    DumpPath = "";
+                }
             }
         }
     }

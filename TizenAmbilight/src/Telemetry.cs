@@ -240,12 +240,15 @@ namespace TizenAmbilight
             w["mapping_live"] = st.LastMapping;
 
             if (st.LastSendErr != null) w["wled_last_error"] = st.LastSendErr;
-            w["output_note"] = !cfg.HasWled
-                ? "IDLE: no wledIp configured - colours are computed but no packet is sent anywhere."
-                : cfg.OutputEnabled
-                ? "outputEnabled is TRUE \u2014 DRGB datagrams are being sent to " + cfg.WledIp + ":" + cfg.WledPort +
+            w["output_note"] = (!cfg.HasSerial && !cfg.HasWled)
+                ? "IDLE: neither serialDevice nor wledIp configured - colours are computed but no packet is sent anywhere."
+                : !cfg.OutputEnabled
+                ? "outputEnabled is FALSE \u2014 no frame has been sent."
+                : cfg.HasSerial
+                ? "outputEnabled is TRUE \u2014 USB-serial frames are being sent to " + cfg.SerialDevice +
                   " for " + cfg.LedCount + " LEDs (" + cfg.ZoneCount + " zones)."
-                : "outputEnabled is FALSE \u2014 no UDP packet has been sent.";
+                : "outputEnabled is TRUE \u2014 DRGB datagrams are being sent to " + cfg.WledIp + ":" + cfg.WledPort +
+                  " for " + cfg.LedCount + " LEDs (" + cfg.ZoneCount + " zones).";
 
             // Build here (pure CPU), POST on the worker. One slot: a newer snapshot replaces an
             // unsent older one instead of queueing behind it.

@@ -33,8 +33,8 @@ var CONFIG = '/opt/usr/share/ambilight/config.json';
 // (serialDevice, backend, ...) is preserved untouched on save.
 var SPECS = {
     outputEnabled: ['int', 0, 1],
-    ledCount:   ['int', 1, 2048],
-    zoneCount:  ['int', 1, 2048],
+    ledCount:   ['int', 4, 2048],
+    zoneCount:  ['int', 4, 2048],
     zoneTop:    ['int', 0, 2048],
     zoneRight:  ['int', 0, 2048],
     zoneBottom: ['int', 0, 2048],
@@ -44,11 +44,11 @@ var SPECS = {
     bandFrac:   ['num', 0.01, 0.50],
     bars:       ['int', 0, 1],
     barRows:    ['int', 0, 1],
-    barThresh:  ['int', 0, 255],
-    alpha:      ['num', 0, 1],
-    gamma:      ['num', 0.5, 4],
-    adaptiveGamma: ['num', 0, 1],
-    saturation: ['num', 0.5, 1],
+    barThresh:  ['int', 17, 80],
+    alpha:      ['num', 0.02, 1],
+    gamma:      ['num', 1, 4],
+    adaptiveGamma: ['int', 0, 1],
+    saturation: ['num', 0, 1],
     black:      ['num', 0, 200],
     spatial:    ['num', 0, 1],
     peak:       ['num', 100, 4000],
@@ -83,6 +83,8 @@ var START = [
     'if pgrep -f "' + MATCH + '" >/dev/null; then echo "already running"; exit 0; fi',
     'if [ ! -f ' + APP + ' ]; then echo "missing ' + APP + '"; exit 3; fi',
     'mkdir -p /opt/usr/share/ambilight /opt/ambilight',
+    // Trim run.log if it grew past 2 MiB (Tizen's dotnet emits [GC_INFO] lines continuously).
+    'if [ -f ' + LOG + ' ] && [ "$(wc -c < ' + LOG + ')" -gt 2097152 ]; then tail -n 500 ' + LOG + ' > ' + LOG + '.tmp && mv -f ' + LOG + '.tmp ' + LOG + '; fi',
     'setsid nohup /usr/bin/dotnet ' + APP + ' >> ' + LOG + ' 2>&1 < /dev/null &',
     'sleep 3',
     'if pgrep -f "' + MATCH + '" >/dev/null; then echo "started"; else echo "FAILED to start"; tail -n 5 ' + LOG + '; exit 4; fi'
@@ -98,7 +100,7 @@ var STOP = [
 
 var STATE = [
     'P=$(pgrep -f "' + MATCH + '" | head -n 1)',
-    'if [ -n "$P" ]; then echo "state=running pid=$P"; else echo "state=stopped"; fi',
+    'if [ -n "$P" ]; then echo "state=running"; echo "pid=$P"; else echo "state=stopped"; fi',
     'D=$(sed -n "s/.*\\\"serialDevice\\\"[[:space:]]*:[[:space:]]*\\\"\\([^\\\"]*\\)\\\".*/\\1/p" ' + CONFIG + ')',
     'if [ -z "$D" ]; then D=/dev/ttyACM1; fi',
     'if [ -e "$D" ]; then echo "device=$D present"; else echo "device=$D MISSING"; fi',
@@ -176,8 +178,8 @@ module.exports = function (ctx) {
             if (s.module) cache.module = s.module;
             if (s.version) cache.version = s.version;
             if (s.serial) cache.serial = s.serial;
-            if (s.captureProblem) cache.captureProblem = s.captureProblem;
-            if (s.pid) cache.pid = s.pid;
+            cache.captureProblem = s.captureProblem || null;
+            cache.pid = s.pid || null;
             if (cb) cb();
         }, function (e) { cache.lastError = String(e && e.message || e); if (cb) cb(); });
     }
@@ -297,9 +299,11 @@ module.exports = function (ctx) {
             }
             // Same restriction as reads: the Shard cannot write /opt/... itself. Write via the root
             // helper and rename atomically, so the app never sees a half-written config.json.
+            // Base64-encode the payload so no config value can break out of a shell heredoc.
             var json = JSON.stringify(cfg, null, 2) + '\n';
-            var cmd = 'cat > ' + CONFIG + '.tmp <<\'AMBCONFIG\'\n' + json + 'AMBCONFIG\n' +
-                      'mv -f ' + CONFIG + '.tmp ' + CONFIG + '\nchmod 666 ' + CONFIG;
+            var b64 = Buffer.from(json, 'utf8').toString('base64');
+            var cmd = 'printf "%s" "' + b64 + '" | base64 -d > ' + CONFIG + '.tmp && ' +
+                      'mv -f ' + CONFIG + '.tmp ' + CONFIG + ' && chmod 644 ' + CONFIG;
             var p = run(ctx, cmd, 10000);
             if (!p) { cb('execute unavailable'); return; }
             p.then(function () { cb(null); }, function (e) { cb(String(e && e.message || e)); });

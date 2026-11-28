@@ -60,7 +60,7 @@ namespace TizenAmbilight
                                    break;
                     case "leds": if (iv >= 4 && iv <= SerialOutput.MaxLeds) cfg.LedCount = iv; break;
                     // ---- tuning knobs, live. Lower alpha = MORE smoothing (longer EMA time constant).
-                    case "alpha": if (dv >= 0.02 && dv <= 1.0) cfg.Alpha = dv; break;
+                    case "alpha": if (dv >= 0.02 && dv <= 1.0) { cfg.Alpha = dv; if (cfg.AlphaFast < cfg.Alpha) cfg.AlphaFast = cfg.Alpha; } break;
                     case "gain":  if (dv >= 0.1 && dv <= 8.0) cfg.Gain = dv; break;
                     case "gamma": if (dv >= 1.0 && dv <= 4.0) cfg.Gamma = dv; break;
                     // Capped at 1: >1 expands chroma before the BT.601 matrix and clips low channels
@@ -78,8 +78,8 @@ namespace TizenAmbilight
                     case "fps":  if (iv >= 0 && iv <= 120) cfg.TargetFps = iv; break;
                     case "zhex": if (dv == 0 || dv == 1) cfg.ZoneHexAll = dv != 0; break;
                     case "ag":   if (dv == 0 || dv == 1) cfg.AdaptiveGamma = dv != 0; break;
-                    case "gmin": if (dv >= 0.5 && dv <= 3.0) cfg.GammaMin = dv; break;
-                    case "gmax": if (dv >= 0.5 && dv <= 4.0) cfg.GammaMax = dv; break;
+                    case "gmin": if (dv >= 0.5 && dv <= 3.0) { cfg.GammaMin = dv; if (cfg.GammaMax < cfg.GammaMin) cfg.GammaMax = cfg.GammaMin; } break;
+                    case "gmax": if (dv >= 0.5 && dv <= 4.0) { cfg.GammaMax = dv; if (cfg.GammaMin > cfg.GammaMax) cfg.GammaMin = cfg.GammaMax; } break;
                     case "atau": if (dv >= 0.2 && dv <= 60.0) cfg.AdaptTauS = dv; break;
                     // Backend switch. The `file` path (dc_request_capture_to_file_sync) had NOT been
                     // exercised since the YUV/HDR rework, yet that rework edited it - a whole branch of
@@ -104,12 +104,12 @@ namespace TizenAmbilight
                     // it and anything higher clips to WHITE, so this is the per-content knob.
                     case "peak": if (dv >= 100.0 && dv <= 4000.0) VideoPlaneCapture.HdrPeakNits = dv; break;
                     case "black": if (dv >= 0.0 && dv <= 200.0) cfg.Black = dv; break;
-                    case "afast": if (dv >= 0.02 && dv <= 1.0) cfg.AlphaFast = dv; break;
+                    case "afast": if (dv >= 0.02 && dv <= 1.0) cfg.AlphaFast = Math.Max(dv, cfg.Alpha); break;
                     case "acut":  if (dv >= 0.0 && dv <= 200.0) cfg.AlphaCut = dv; break;
                     case "spatial": if (dv >= 0.0 && dv <= 1.0) cfg.Spatial = dv; break;
                     case "bars":  if (dv == 0 || dv == 1) cfg.Bars = dv != 0; break;
                     case "brows": if (dv == 0 || dv == 1) cfg.BarRows = dv != 0; break;
-                    case "bthr":  if (dv >= 4 && dv <= 80) cfg.BarThresh = (int)Math.Round(dv); break;
+                    case "bthr":  if (dv >= 17 && dv <= 80) cfg.BarThresh = (int)Math.Round(dv); break;
                     case "punch": if (dv >= 0.0 && dv <= 1.0) cfg.Punch = dv; break;
                     case "floor": if (dv >= 0.0 && dv <= 255.0) cfg.Floor = dv; break;
                     case "stale": if (dv >= 0.0 && dv <= 600000.0) cfg.StaleMs = dv; break;

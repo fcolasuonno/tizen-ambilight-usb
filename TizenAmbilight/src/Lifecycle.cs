@@ -162,23 +162,27 @@ namespace TizenAmbilight
                 L("shutdown: render loop did NOT park within 4 s - capture may be in flight");
             try { PpiCapture.Shutdown(); } catch { }   // sampler thread: no native ppi call after this
             Config c = _cfg;
-            if (c == null || !CanSend(c)) return;
-            try
+            if (c != null && CanSend(c))
             {
-                // Blocking (bounded): the process exits immediately afterwards, so a background
-                // writer thread would race the exit and the strip could stay latched on the last
-                // frame. This waits for the bytes to reach the board, then returns.
-                string err = c.HasSerial
-                    ? SerialOutput.SendBlackoutBlocking(c.LedCount)
-                    : WledOutput.SendBlackout(c.WledIp, c.WledPort, c.LedCount);
-                L("shutdown blackout (" + c.LedCount + " LEDs via " +
-                  (c.HasSerial ? c.SerialDevice : "wled") + ") -> " + (err == null ? "OK" : err));
-                if (parked)
-                    VideoPlaneCapture.Shutdown();  // free the plane buffers only once nobody uses them
+                try
+                {
+                    // Blocking (bounded): the process exits immediately afterwards, so a background
+                    // writer thread would race the exit and the strip could stay latched on the last
+                    // frame. This waits for the bytes to reach the board, then returns.
+                    string err = c.HasSerial
+                        ? SerialOutput.SendBlackoutBlocking(c.LedCount)
+                        : WledOutput.SendBlackout(c.WledIp, c.WledPort, c.LedCount);
+                    L("shutdown blackout (" + c.LedCount + " LEDs via " +
+                      (c.HasSerial ? c.SerialDevice : "wled") + ") -> " + (err == null ? "OK" : err));
+                }
+                catch (Exception e)
+                {
+                    L("shutdown blackout threw " + e.GetType().Name + ": " + e.Message);
+                }
             }
-            catch (Exception e)
+            if (parked)
             {
-                L("shutdown blackout threw " + e.GetType().Name + ": " + e.Message);
+                try { VideoPlaneCapture.Shutdown(); } catch { }  // free the plane buffers only once nobody uses them
             }
         }
 
