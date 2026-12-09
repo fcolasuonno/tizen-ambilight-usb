@@ -481,7 +481,8 @@ namespace TizenAmbilight
         /// </summary>
         public static void YuvToRgb(int Y, int U, int V, double saturation,
                                     double kr, double kg, double kb, bool hdr, bool gamut709,
-                                    out byte rOut, out byte gOut, out byte bOut)
+                                    out byte rOut, out byte gOut, out byte bOut,
+                                    double ledGamma = 1.0)
         {
             // Clamp to >= 0 rather than forcing 1.0: `sat=0` is a legal control value (the parser
             // accepts 0..4) and means "no chroma", but forcing it to 1.0 made the setting silently do
@@ -537,6 +538,16 @@ namespace TizenAmbilight
                 R = (298 * yy + 409 * vv + 128) >> 8;
                 G = (298 * yy - 100 * uu - 208 * vv + 128) >> 8;
                 B = (298 * yy + 516 * uu + 128) >> 8;
+            }
+
+            if (ledGamma > 1.0)
+            {
+                if (R < 0) R = 0; else if (R > 255) R = 255;
+                if (G < 0) G = 0; else if (G > 255) G = 255;
+                if (B < 0) B = 0; else if (B > 255) B = 255;
+                R = (int)Math.Round(Math.Pow(R / 255.0, ledGamma) * 255.0);
+                G = (int)Math.Round(Math.Pow(G / 255.0, ledGamma) * 255.0);
+                B = (int)Math.Round(Math.Pow(B / 255.0, ledGamma) * 255.0);
             }
 
             R = (int)Math.Round(R * kr);

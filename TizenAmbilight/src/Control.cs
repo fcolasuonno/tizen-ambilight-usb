@@ -63,6 +63,7 @@ namespace TizenAmbilight
                     case "alpha": if (dv >= 0.02 && dv <= 1.0) { cfg.Alpha = dv; if (cfg.AlphaFast < cfg.Alpha) cfg.AlphaFast = cfg.Alpha; } break;
                     case "gain":  if (dv >= 0.1 && dv <= 8.0) cfg.Gain = dv; break;
                     case "gamma": if (dv >= 1.0 && dv <= 4.0) cfg.Gamma = dv; break;
+                    case "ledgamma": if (dv >= 1.0 && dv <= 3.0) cfg.LedGamma = dv; break;
                     // Capped at 1: >1 expands chroma before the BT.601 matrix and clips low channels
                     // to zero (greens lose all red). Verified on the captured plane, not theoretical.
                     case "sat":   if (dv >= 0.0 && dv <= 1.0) cfg.Saturation = dv; break;

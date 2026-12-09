@@ -52,6 +52,7 @@ namespace TizenAmbilight
             public double AdaptTauS;            // EMA time constant of the adaptation
             public int TargetFps;               // cap on the capture rate; 0 = uncapped
             public double WhiteR, WhiteG, WhiteB;   // per-channel white balance
+            public double LedGamma;                 // per-channel sRGB->linear LED gamma (1.0 = off)
             public double BandFrac;
             // ---- endpoints. Empty = that feature is off; nothing is sent anywhere by default. ----
             public string WledIp;
@@ -292,6 +293,7 @@ namespace TizenAmbilight
             c.WhiteR = Math.Max(0.1, Math.Min(4.0, PrefDouble("whiteR", 1.0)));
             c.WhiteG = Math.Max(0.1, Math.Min(4.0, PrefDouble("whiteG", 1.0)));
             c.WhiteB = Math.Max(0.1, Math.Min(4.0, PrefDouble("whiteB", 1.0)));
+            c.LedGamma = Math.Max(1.0, Math.Min(3.0, PrefDouble("ledGamma", 1.0)));
             c.BandFrac = PrefDouble("bandFrac", 0.08);
             if (c.BandFrac <= 0.0) c.BandFrac = 0.08;
             if (c.BandFrac > 0.5) c.BandFrac = 0.5;

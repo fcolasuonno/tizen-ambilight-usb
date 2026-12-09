@@ -80,7 +80,7 @@ namespace TizenAmbilight
         public const string AppId = "dev.ritwickverma.TizenAmbilight";
         // Bump this whenever behaviour changes. It sat at "v3" through the HDR decode, the BT.2020->709
         // gamut map and the adaptive tone curve, which made build identification useless in telemetry.
-        public const string Version = "v13-usb";  // v13-usb: hoist dims, fix status avg & serial shutdown race, stride-aware bar/luma
+        public const string Version = "v14-usb";  // v14-usb: add per-channel ledGamma (sRGB->linear LED curve) & ledgamma token
 
         // ---- failure handling ----
         const int FailSleepMs = 200;                     // pause after a frame-less iteration
@@ -737,7 +737,8 @@ namespace TizenAmbilight
                                                 cfg.Saturation, cfg.WhiteR, cfg.WhiteG, cfg.WhiteB, cfg.Hdr, cfg.Gamut,
                                                 vr.YStride, vr.CStride, cfg.ZoneSample,
                                                 barTop, barBottom < 0 ? vr.H : barBottom,
-                                                barLeft, barRight < 0 ? vr.W : barRight);
+                                                barLeft, barRight < 0 ? vr.W : barRight,
+                                                cfg.LedGamma);
                         zswv.Stop();
                         zMs = zswv.Elapsed.TotalMilliseconds;
 

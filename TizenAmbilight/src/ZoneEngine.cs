@@ -308,7 +308,8 @@ namespace TizenAmbilight
                                      double saturation, double kr, double kg, double kb, bool hdr, bool gamut709,
                                      int yStride = 0, int cStride = 0, int sample = 1,
                                      int activeTop = 0, int activeBottom = -1,
-                                     int activeLeft = 0, int activeRight = -1)
+                                     int activeLeft = 0, int activeRight = -1,
+                                     double ledGamma = 1.0)
         {
             // SUBSAMPLING. Each zone resolves to a single average, and a zone is 1,700-3,200 px -
             // far more samples than an average needs. Stepping by `sample` in both axes cuts the work
@@ -438,7 +439,7 @@ namespace TizenAmbilight
                 int Vm = nc > 0 ? (int)((sv + nc / 2) / nc) : 128;
 
                 byte rr, gg, bb;
-                VideoPlaneCapture.YuvToRgb(Ym, Um, Vm, saturation, kr, kg, kb, hdr, gamut709, out rr, out gg, out bb);
+                VideoPlaneCapture.YuvToRgb(Ym, Um, Vm, saturation, kr, kg, kb, hdr, gamut709, out rr, out gg, out bb, ledGamma);
                 outCols.R[z] = rr; outCols.G[z] = gg; outCols.B[z] = bb;
             }
             return outCols;
