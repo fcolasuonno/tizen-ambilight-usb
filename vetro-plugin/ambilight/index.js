@@ -17,6 +17,9 @@
 //     only thread allowed to leave that call.
 var fs = require('fs');
 var path = require('path');
+var http = require('http');
+var https = require('https');
+var urlMod = require('url');
 
 var APP = '/opt/ambilight/AmbilightUsb.dll';
 var LOG = '/opt/ambilight/run.log';
@@ -230,7 +233,13 @@ module.exports = function (ctx) {
     }
 
     function json(res, body, code) {
-        res.writeHead(code || 200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.writeHead(code || 200, {
+            'content-type': 'application/json',
+            'cache-control': 'no-store',
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, POST, OPTIONS',
+            'access-control-allow-headers': 'Content-Type'
+        });
         res.end(JSON.stringify(body));
     }
 
@@ -327,6 +336,138 @@ module.exports = function (ctx) {
     }
 
     var page = null;
+    var haTimer = null;
+    var haInitialTimer = null;
+    var haLastState = null;
+    var haLastError = null;
+    var haPolling = false;
+    var haSuppressUntil = 0;
+
+    function haConfig() {
+        var c = (ctx.config && ctx.config.get && ctx.config.get()) || {};
+        var base = String(c.haUrl || '').trim().replace(/\/+$/, '');
+        var token = String(c.haToken || '').trim();
+        var entity = String(c.haEntity || '').trim();
+        if (!base || !token || !entity) return null;
+        return { url: base, token: token, entity: entity };
+    }
+
+    function haRequest(method, apiPath, body, cb) {
+        var cfg = haConfig();
+        if (!cfg) { if (cb) cb(new Error('not configured')); return; }
+        var parsed;
+        try { parsed = urlMod.parse(cfg.url + apiPath); }
+        catch (e) { if (cb) cb(e); return; }
+
+        var mod = parsed.protocol === 'https:' ? https : http;
+        var payload = body != null ? JSON.stringify(body) : null;
+        var headers = {
+            'authorization': 'Bearer ' + cfg.token,
+            'accept': 'application/json'
+        };
+        if (payload !== null) {
+            headers['content-type'] = 'application/json';
+            headers['content-length'] = Buffer.byteLength(payload);
+        }
+
+        var done = false;
+        function finish(err, data) {
+            if (done) return;
+            done = true;
+            if (cb) cb(err, data);
+        }
+
+        var req = mod.request({
+            protocol: parsed.protocol,
+            hostname: parsed.hostname,
+            port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+            path: parsed.path,
+            method: method,
+            headers: headers,
+            timeout: 3500
+        }, function (res) {
+            var chunks = [];
+            res.on('data', function (c) { chunks.push(c); });
+            res.on('end', function () {
+                var text = Buffer.concat(chunks).toString('utf8');
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                    try { finish(null, text ? JSON.parse(text) : {}); }
+                    catch (e) { finish(null, {}); }
+                } else {
+                    finish(new Error('HA HTTP ' + res.statusCode));
+                }
+            });
+        });
+        req.on('timeout', function () { req.destroy(new Error('HA timeout')); });
+        req.on('error', function (e) { finish(e); });
+        if (payload !== null) req.write(payload);
+        req.end();
+    }
+
+    function applyOutput(v, cb) {
+        // Live: the app polls /tmp/amb-control when no controlUrl is configured. The
+        // SCORPIO blanks the strip ~400 ms after the last frame, so no restart is needed.
+        var p = run(ctx, 'printf "enable=' + v + '\\n" > /tmp/amb-control', 5000);
+        if (!p) { if (cb) cb('execute unavailable'); return; }
+        p.then(function () {
+            // Persist for the next service start as well (config is read only at startup).
+            saveConfig({ outputEnabled: v }, function (saveErr) {
+                if (cb) cb(saveErr || null);
+                // If turning on and the background service was stopped, start it now (START is
+                // idempotent and exits immediately if AmbilightUsb.dll is already running).
+                if (!saveErr && v === 1) {
+                    act(START, 30000, 'start');
+                }
+            });
+        }, function (e) {
+            if (cb) cb(String(e && e.message || e));
+        });
+    }
+
+    function haSetSwitch(enabled) {
+        var cfg = haConfig();
+        if (!cfg) return;
+        var targetState = enabled ? 'on' : 'off';
+        haLastState = targetState;
+        haSuppressUntil = Date.now() + 4000;
+        var svc = enabled ? '/api/services/switch/turn_on' : '/api/services/switch/turn_off';
+        haRequest('POST', svc, { entity_id: cfg.entity }, function (err) {
+            haLastError = err ? err.message : null;
+        });
+    }
+
+    function haPoll() {
+        var cfg = haConfig();
+        if (!cfg || haPolling || Date.now() < haSuppressUntil) return;
+        haPolling = true;
+        haRequest('GET', '/api/states/' + encodeURIComponent(cfg.entity), null, function (err, data) {
+            haPolling = false;
+            if (err) {
+                haLastError = err.message;
+                return;
+            }
+            haLastError = null;
+            var st = data && data.state;
+            if (st !== 'on' && st !== 'off') return;
+            if (Date.now() < haSuppressUntil) return;
+
+            var desired = (st === 'on') ? 1 : 0;
+            if (haLastState === null) {
+                haLastState = st;
+                readConfigAsync(ctx, function (appCfg) {
+                    var cur = (appCfg && appCfg.outputEnabled !== undefined) ? Number(appCfg.outputEnabled) : 1;
+                    if ((cur ? 1 : 0) !== desired) {
+                        applyOutput(desired);
+                    }
+                });
+                return;
+            }
+            if (st !== haLastState) {
+                haLastState = st;
+                applyOutput(desired);
+            }
+        });
+    }
 
     return {
         start: function () {
@@ -334,10 +475,17 @@ module.exports = function (ctx) {
             // Boot path. A failing start must not take the Shard down, so the promise is handled
             // here rather than thrown.
             act(START, 30000, 'start');
+            if (haInitialTimer) clearTimeout(haInitialTimer);
+            if (haTimer) clearInterval(haTimer);
+            haLastState = null;
+            haInitialTimer = setTimeout(haPoll, 3000);
+            haTimer = setInterval(haPoll, 2000);
         },
 
         stop: function () {
             page = null;
+            if (haInitialTimer) { clearTimeout(haInitialTimer); haInitialTimer = null; }
+            if (haTimer) { clearInterval(haTimer); haTimer = null; }
         },
 
         status: function () {
@@ -353,19 +501,44 @@ module.exports = function (ctx) {
         },
 
         route: function (req, res, sub) {
+            if (req.method === 'OPTIONS') {
+                res.writeHead(204, {
+                    'access-control-allow-origin': '*',
+                    'access-control-allow-methods': 'GET, POST, OPTIONS',
+                    'access-control-allow-headers': 'Content-Type',
+                    'access-control-max-age': '86400'
+                });
+                res.end();
+                return true;
+            }
             if (sub === 'ui' && req.method === 'GET') {
                 res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
                 res.end(page || loadPage());
                 return true;
             }
             if (sub === 'state' && req.method === 'GET') {
+                var haCfg = haConfig();
                 refresh(function () {
                     logTail(25, function (log) {
                         json(res, { state: cache.state, pid: cache.pid, device: cache.device,
                             module: cache.module, version: cache.version, serial: cache.serial,
                             captureProblem: cache.captureProblem, lastAction: cache.lastAction,
-                            lastError: cache.lastError, log: log });
+                            lastError: cache.lastError,
+                            haSync: {
+                                configured: !!haCfg,
+                                entity: haCfg ? haCfg.entity : null,
+                                lastState: haLastState,
+                                error: haLastError
+                            },
+                            log: log });
                     });
+                });
+                return true;
+            }
+            if (sub === 'output' && req.method === 'GET') {
+                readConfigAsync(ctx, function (cfg) {
+                    var en = (cfg && cfg.outputEnabled !== undefined) ? (Number(cfg.outputEnabled) ? 1 : 0) : 1;
+                    json(res, { ok: true, enabled: en });
                 });
                 return true;
             }
@@ -377,17 +550,11 @@ module.exports = function (ctx) {
                         json(res, { ok: false, errors: ['enabled must be 0 or 1'] }, 400);
                         return;
                     }
-                    // Live: the app polls /tmp/amb-control when no controlUrl is configured. The
-                    // SCORPIO blanks the strip ~400 ms after the last frame, so no restart is needed.
-                    var p = run(ctx, 'printf "enable=' + v + '\\n" > /tmp/amb-control', 5000);
-                    if (!p) { json(res, { ok: false, error: 'execute unavailable' }, 500); return; }
-                    p.then(function () {
-                        // Persist for the next service start as well (config is read only at startup).
-                        saveConfig({ outputEnabled: v }, function (saveErr) {
-                            if (saveErr) { json(res, { ok: false, error: saveErr }, 500); return; }
-                            json(res, { ok: true, enabled: v });
-                        });
-                    }, function (e) { json(res, { ok: false, error: String(e && e.message || e) }, 500); });
+                    applyOutput(v, function (applyErr) {
+                        if (applyErr) { json(res, { ok: false, error: applyErr }, 500); return; }
+                        haSetSwitch(v);
+                        json(res, { ok: true, enabled: v });
+                    });
                 });
                 return true;
             }

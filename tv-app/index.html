@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ambilight</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="state-loading">
+    <div class="backdrop"></div>
+
+    <main class="shell">
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-dot" id="brandDot"></span>
+                <span class="brand-name">Ambilight</span>
+            </div>
+            <div class="status-pills">
+                <span class="pill" id="servicePill">Service: checking…</span>
+                <span class="pill" id="endpointPill">127.0.0.1</span>
+            </div>
+        </header>
+
+        <section class="hero" aria-live="polite">
+            <div class="tv-frame" id="tvFrame">
+                <div class="tv-screen">
+                    <span class="state-badge" id="stateBadge">CHECKING</span>
+                </div>
+            </div>
+
+            <h1 class="headline" id="headline">Connecting to Ambilight…</h1>
+            <p class="subline" id="subline">Looking for the Vetro Ambilight Shard on this TV.</p>
+
+            <div class="primary-actions">
+                <button type="button" class="btn btn-primary focusable" id="toggleBtn" data-group="main">
+                    Turn On
+                </button>
+            </div>
+        </section>
+
+        <nav class="secondary-actions" aria-label="Secondary actions">
+            <button type="button" class="btn btn-secondary focusable" id="refreshBtn" data-group="secondary">Refresh</button>
+            <button type="button" class="btn btn-secondary focusable" id="serviceBtn" data-group="secondary">Start Service</button>
+            <button type="button" class="btn btn-secondary focusable" id="settingsBtn" data-group="secondary">Settings</button>
+            <button type="button" class="btn btn-secondary focusable" id="exitBtn" data-group="secondary">Exit</button>
+        </nav>
+
+        <footer class="hints">
+            <span><strong>OK</strong> Select</span>
+            <span><strong>Arrows</strong> Navigate</span>
+            <span><strong>Back</strong> Exit</span>
+        </footer>
+    </main>
+
+    <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <div class="modal">
+            <h2 id="settingsTitle">Ambilight Settings</h2>
+
+            <div class="field">
+                <label for="vetroUrlInput">Vetro Base URL</label>
+                <input type="text" id="vetroUrlInput" class="input focusable" data-group="modal" placeholder="http://127.0.0.1:8888">
+                <div class="preset-row">
+                    <button type="button" class="btn btn-chip focusable" data-group="modal-presets" data-port="8888">Port 8888</button>
+                    <button type="button" class="btn btn-chip focusable" data-group="modal-presets" data-port="8080">Port 8080</button>
+                    <button type="button" class="btn btn-chip focusable" data-group="modal-presets" data-port="3000">Port 3000</button>
+                    <button type="button" class="btn btn-chip focusable" data-group="modal-presets" data-port="8000">Port 8000</button>
+                    <button type="button" class="btn btn-chip focusable" id="autoDetectBtn" data-group="modal-presets">Auto-detect</button>
+                </div>
+            </div>
+
+            <div class="field">
+                <button type="button" class="btn btn-toggle focusable" id="autoToggleBtn" data-group="modal-toggle">
+                    Auto-toggle on app launch: OFF
+                </button>
+            </div>
+
+            <p class="modal-status" id="modalStatus"></p>
+
+            <div class="modal-actions">
+                <button type="button" class="btn btn-primary focusable" id="saveSettingsBtn" data-group="modal-actions">Save</button>
+                <button type="button" class="btn btn-secondary focusable" id="cancelSettingsBtn" data-group="modal-actions">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
