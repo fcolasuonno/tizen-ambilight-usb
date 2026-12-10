@@ -507,6 +507,30 @@ namespace TizenAmbilight
             for (int i = 0; i < n; i++) { c.R[i] = r[i]; c.G[i] = g[i]; c.B[i] = b[i]; }
         }
 
+        /// <summary>Apply per-channel LED gamma and white-balance scaling to RGB zones
+        /// (used by the PPI and file backends, which bypass VideoPlaneCapture.YuvToRgb).</summary>
+        public static void ApplyCalibration(ZoneColors c, double ledGamma, double kr, double kg, double kb)
+        {
+            if (c == null) return;
+            if (ledGamma <= 1.0 && kr == 1.0 && kg == 1.0 && kb == 1.0) return;
+            for (int i = 0; i < c.Count; i++)
+            {
+                double r = c.R[i], g = c.G[i], b = c.B[i];
+                if (ledGamma > 1.0)
+                {
+                    r = Math.Pow(r / 255.0, ledGamma) * 255.0;
+                    g = Math.Pow(g / 255.0, ledGamma) * 255.0;
+                    b = Math.Pow(b / 255.0, ledGamma) * 255.0;
+                }
+                int rr = (int)Math.Round(r * kr);
+                int gg = (int)Math.Round(g * kg);
+                int bb = (int)Math.Round(b * kb);
+                c.R[i] = (byte)(rr < 0 ? 0 : rr > 255 ? 255 : rr);
+                c.G[i] = (byte)(gg < 0 ? 0 : gg > 255 ? 255 : gg);
+                c.B[i] = (byte)(bb < 0 ? 0 : bb > 255 ? 255 : bb);
+            }
+        }
+
         /// <summary>Mean absolute per-channel difference between two colour sets — the
         /// smoothed-vs-raw delta reported in the stats.</summary>
         public static double MeanDelta(ZoneColors a, ZoneColors b)

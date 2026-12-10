@@ -80,7 +80,7 @@ namespace TizenAmbilight
         public const string AppId = "dev.ritwickverma.TizenAmbilight";
         // Bump this whenever behaviour changes. It sat at "v3" through the HDR decode, the BT.2020->709
         // gamut map and the adaptive tone curve, which made build identification useless in telemetry.
-        public const string Version = "v14-usb";  // v14-usb: add per-channel ledGamma (sRGB->linear LED curve) & ledgamma token
+        public const string Version = "v15-usb";  // v15-usb: apply ledGamma + white balance on PPI and file backends too
 
         // ---- failure handling ----
         const int FailSleepMs = 200;                     // pause after a frame-less iteration
@@ -559,6 +559,7 @@ namespace TizenAmbilight
                                 L("zone layout (ppi): " + layout.Describe());
                             }
                             raw = _ppiRaw;
+                            Colors.ApplyCalibration(raw, cfg.LedGamma, cfg.WhiteR, cfg.WhiteG, cfg.WhiteB);
                             zMs = 0;
                             ppiDtSec = (DateTime.UtcNow - _lastPpiFrameUtc).TotalSeconds;
                             _lastPpiFrameUtc = DateTime.UtcNow;
@@ -843,6 +844,7 @@ namespace TizenAmbilight
 
                     var zsw = Stopwatch.StartNew();
                     raw = layout.Extract(img);
+                    Colors.ApplyCalibration(raw, cfg.LedGamma, cfg.WhiteR, cfg.WhiteG, cfg.WhiteB);
                     zsw.Stop();
                     zMs = zsw.Elapsed.TotalMilliseconds;
 
