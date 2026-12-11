@@ -342,6 +342,17 @@ module.exports = function (ctx) {
     var haLastError = null;
     var haPolling = false;
     var haSuppressUntil = 0;
+    var watchdogTimer = null;
+    var manualStop = false;
+
+    function watchdogTick() {
+        if (manualStop) return;
+        refresh(function () {
+            if (!manualStop && cache.state !== 'running') {
+                act(START, 30000, 'watchdog-start');
+            }
+        });
+    }
 
     function haConfig() {
         var c = (ctx.config && ctx.config.get && ctx.config.get()) || {};
@@ -465,6 +476,10 @@ module.exports = function (ctx) {
             if (st !== haLastState) {
                 haLastState = st;
                 applyOutput(desired);
+                if (desired === 1) {
+                    manualStop = false;
+                    watchdogTick();
+                }
             }
         });
     }
@@ -474,18 +489,22 @@ module.exports = function (ctx) {
             page = loadPage();
             // Boot path. A failing start must not take the Shard down, so the promise is handled
             // here rather than thrown.
+            manualStop = false;
             act(START, 30000, 'start');
             if (haInitialTimer) clearTimeout(haInitialTimer);
             if (haTimer) clearInterval(haTimer);
+            if (watchdogTimer) clearInterval(watchdogTimer);
             haLastState = null;
             haInitialTimer = setTimeout(haPoll, 3000);
             haTimer = setInterval(haPoll, 2000);
+            watchdogTimer = setInterval(watchdogTick, 5 * 60 * 1000);
         },
 
         stop: function () {
             page = null;
             if (haInitialTimer) { clearTimeout(haInitialTimer); haInitialTimer = null; }
             if (haTimer) { clearInterval(haTimer); haTimer = null; }
+            if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
         },
 
         status: function () {
@@ -589,9 +608,10 @@ module.exports = function (ctx) {
                 return true;
             }
             if (req.method !== 'POST') return false;
-            if (sub === 'start') { act(START, 30000, 'start', function () { json(res, { ok: true, state: cache.state, lastAction: cache.lastAction }); }); return true; }
-            if (sub === 'stop') { act(STOP, 40000, 'stop', function () { json(res, { ok: true, state: cache.state, lastAction: cache.lastAction }); }); return true; }
+            if (sub === 'start') { manualStop = false; act(START, 30000, 'start', function () { json(res, { ok: true, state: cache.state, lastAction: cache.lastAction }); }); return true; }
+            if (sub === 'stop') { manualStop = true; act(STOP, 40000, 'stop', function () { json(res, { ok: true, state: cache.state, lastAction: cache.lastAction }); }); return true; }
             if (sub === 'restart') {
+                manualStop = false;
                 act(STOP, 40000, 'stop', function () {
                     act(START, 30000, 'start', function () { json(res, { ok: true, state: cache.state, lastAction: cache.lastAction }); });
                 });
